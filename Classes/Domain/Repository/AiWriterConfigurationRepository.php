@@ -4,100 +4,54 @@ declare(strict_types=1);
 
 namespace OliverKroener\OkAiWriter\Domain\Repository;
 
-use OliverKroener\OkAiWriter\Service\EncryptionService;
 use TYPO3\CMS\Core\Database\Connection;
 use TYPO3\CMS\Core\Database\ConnectionPool;
 
+/**
+ * Stores only which ok_ai_base endpoint a site selects for the AI Writer.
+ * All model credentials live in ok_ai_base.
+ */
 class AiWriterConfigurationRepository
 {
     private const TABLE = 'tx_okaiwriter_configuration';
 
     public function __construct(
         private readonly ConnectionPool $connectionPool,
-        private readonly EncryptionService $encryptionService,
     ) {}
 
-    public function findBySiteRootPageId(int $siteRootPageId): ?array
+    /**
+     * The selected endpoint alias for a site, or '' when none is selected
+     * (callers then fall back to the site's default endpoint).
+     */
+    public function findEndpointAlias(int $siteRootPageId): string
     {
         $qb = $this->connectionPool->getQueryBuilderForTable(self::TABLE);
         $qb->getRestrictions()->removeAll();
-        $row = $qb->select('*')
+        $alias = $qb->select('endpoint_alias')
             ->from(self::TABLE)
             ->where($qb->expr()->eq(
                 'site_root_page_id',
                 $qb->createNamedParameter($siteRootPageId, Connection::PARAM_INT)
             ))
             ->executeQuery()
-            ->fetchAssociative();
+            ->fetchOne();
 
-        if ($row === false) {
-            return null;
-        }
-
-        return $this->mapRowToConfig($row);
+        return $alias === false ? '' : trim((string)$alias);
     }
 
     /**
-     * Upsert by site_root_page_id.
+     * Upsert the selected endpoint alias by site_root_page_id.
      */
-    public function save(int $siteRootPageId, array $data): void
+    public function saveEndpointAlias(int $siteRootPageId, string $endpointAlias): void
     {
-        $existing = $this->findRaw($siteRootPageId);
-
-        $fields = [
-            'site_root_page_id' => $siteRootPageId,
-            'dev_mode' => (int)($data['devMode'] ?? false),
-            'mode' => $data['mode'] ?? 'azure',
-            'api_url' => $data['apiUrl'] ?? '',
-            'model' => $data['model'] ?? 'gpt-4o',
-        ];
-
-        $apiKey = $data['apiKey'] ?? '';
-        if ($apiKey !== '') {
-            $fields['api_key_encrypted'] = $this->encryptionService->encrypt($apiKey);
-        }
-
         $connection = $this->connectionPool->getConnectionForTable(self::TABLE);
+        $fields = ['endpoint_alias' => trim($endpointAlias)];
 
-        if ($existing === null) {
-            if ($apiKey === '') {
-                $fields['api_key_encrypted'] = '';
-            }
-            $connection->insert(self::TABLE, $fields);
-        } else {
+        $exists = $connection->count('*', self::TABLE, ['site_root_page_id' => $siteRootPageId]) > 0;
+        if ($exists) {
             $connection->update(self::TABLE, $fields, ['site_root_page_id' => $siteRootPageId]);
+        } else {
+            $connection->insert(self::TABLE, $fields + ['site_root_page_id' => $siteRootPageId]);
         }
-    }
-
-    private function findRaw(int $siteRootPageId): ?array
-    {
-        $qb = $this->connectionPool->getQueryBuilderForTable(self::TABLE);
-        $qb->getRestrictions()->removeAll();
-        $row = $qb->select('*')
-            ->from(self::TABLE)
-            ->where($qb->expr()->eq(
-                'site_root_page_id',
-                $qb->createNamedParameter($siteRootPageId, Connection::PARAM_INT)
-            ))
-            ->executeQuery()
-            ->fetchAssociative();
-
-        return $row === false ? null : $row;
-    }
-
-    private function mapRowToConfig(array $row): array
-    {
-        $apiKey = '';
-        if (!empty($row['api_key_encrypted'])) {
-            $apiKey = $this->encryptionService->decrypt($row['api_key_encrypted']);
-        }
-
-        return [
-            'devMode' => (bool)($row['dev_mode'] ?? false),
-            'mode' => $row['mode'] ?? 'azure',
-            'apiUrl' => $row['api_url'] ?? '',
-            'apiKey' => $apiKey,
-            'model' => $row['model'] ?? 'gpt-4o',
-        ];
     }
 }

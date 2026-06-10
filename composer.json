@@ -27,8 +27,9 @@
     ],
     "require": {
         "php": ">=8.1",
-        "typo3/cms-core": "^12.4 || ^13 || ^14",
-        "typo3/cms-rte-ckeditor": "^12.4 || ^13 || ^14"
+        "typo3/cms-core": "^12.4 || ^13.4 || ^14.3",
+        "typo3/cms-rte-ckeditor": "^12.4 || ^13.4 || ^14.3",
+        "oliverkroener/ok-ai-base": "^1.0"
     },
     "autoload": {
         "psr-4": {

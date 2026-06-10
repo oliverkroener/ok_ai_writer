@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace OliverKroener\OkAiWriter\Controller\Backend;
 
+use OliverKroener\OkAiBase\Domain\Repository\EndpointRepository;
 use OliverKroener\OkAiWriter\Domain\Repository\AiWriterConfigurationRepository;
-use OliverKroener\OkAiWriter\Service\ConfigurationService;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use TYPO3\CMS\Backend\Attribute\AsController;
@@ -19,7 +19,6 @@ use TYPO3\CMS\Core\Imaging\IconFactory;
 use TYPO3\CMS\Core\Localization\LanguageService;
 use TYPO3\CMS\Core\Messaging\FlashMessage;
 use TYPO3\CMS\Core\Messaging\FlashMessageService;
-use TYPO3\CMS\Core\Page\PageRenderer;
 use TYPO3\CMS\Core\Site\SiteFinder;
 use TYPO3\CMS\Core\Type\Bitmask\Permission;
 use TYPO3\CMS\Core\Type\ContextualFeedbackSeverity;
@@ -31,7 +30,7 @@ class ConfigurationController
     public function __construct(
         private readonly ModuleTemplateFactory $moduleTemplateFactory,
         private readonly AiWriterConfigurationRepository $configurationRepository,
-        private readonly ConfigurationService $configurationService,
+        private readonly EndpointRepository $endpointRepository,
         private readonly SiteFinder $siteFinder,
         private readonly UriBuilder $uriBuilder,
         private readonly IconFactory $iconFactory,
@@ -71,19 +70,14 @@ class ConfigurationController
             return $view->renderResponse('Backend/Configuration/Edit');
         }
 
-        $encryptionKeyMissing = empty($GLOBALS['TYPO3_CONF_VARS']['SYS']['encryptionKey']);
-
-        $dbConfig = $this->configurationRepository->findBySiteRootPageId($siteRootPageId);
-        $hasExistingApiKey = false;
-        $hasPerSiteConfig = false;
-        if ($dbConfig !== null) {
-            $hasExistingApiKey = ($dbConfig['apiKey'] ?? '') !== '';
-            $hasPerSiteConfig = trim($dbConfig['apiUrl'] ?? '') !== '';
-            $dbConfig['apiKey'] = '';
+        $endpoints = $this->endpointRepository->findAllForSite($siteRootPageId);
+        $defaultAlias = '';
+        foreach ($endpoints as $endpoint) {
+            if ($endpoint['is_default']) {
+                $defaultAlias = $endpoint['alias'];
+                break;
+            }
         }
-
-        // Get global fallback config for display
-        $globalConfig = $this->configurationService->getConfiguration(0);
 
         $saveUrl = (string)$this->uriBuilder->buildUriFromRoute(
             'web_okaiwriter.save',
@@ -91,22 +85,14 @@ class ConfigurationController
         );
 
         $this->configureDocHeader($view);
-        $this->loadFormDirtyCheckAssets($languageService);
 
         $view->assignMultiple([
-            'config' => $dbConfig ?? [
-                'devMode' => false,
-                'mode' => 'azure',
-                'apiUrl' => '',
-                'apiKey' => '',
-                'model' => 'gpt-4o',
-            ],
+            'selectedAlias' => $this->configurationRepository->findEndpointAlias($siteRootPageId),
+            'endpoints' => $endpoints,
+            'defaultAlias' => $defaultAlias,
+            'hasEndpoints' => $endpoints !== [],
             'siteRootPageId' => $siteRootPageId,
             'siteIdentifier' => $site->getIdentifier(),
-            'hasExistingApiKey' => $hasExistingApiKey,
-            'hasPerSiteConfig' => $hasPerSiteConfig,
-            'globalHasCredentials' => trim($globalConfig['apiUrl']) !== '' && trim($globalConfig['apiKey']) !== '',
-            'encryptionKeyMissing' => $encryptionKeyMissing,
             'saveUrl' => $saveUrl,
         ]);
 
@@ -130,13 +116,10 @@ class ConfigurationController
         }
 
         if ($configPageId > 0) {
-            $this->configurationRepository->save($configPageId, [
-                'devMode' => (bool)($data['devMode'] ?? false),
-                'mode' => trim((string)($data['mode'] ?? 'azure')),
-                'apiUrl' => trim((string)($data['apiUrl'] ?? '')),
-                'apiKey' => (string)($data['apiKey'] ?? ''),
-                'model' => trim((string)($data['model'] ?? 'gpt-4o')),
-            ]);
+            $this->configurationRepository->saveEndpointAlias(
+                $configPageId,
+                trim((string)($data['endpointAlias'] ?? ''))
+            );
 
             $this->addFlashMessage('message.saved.title', 'message.saved.body', ContextualFeedbackSeverity::OK);
         }
@@ -164,31 +147,6 @@ class ConfigurationController
             ));
 
         $buttonBar->addButton($saveButton, ButtonBar::BUTTON_POSITION_LEFT, 2);
-    }
-
-    private function loadFormDirtyCheckAssets(LanguageService $languageService): void
-    {
-        $pageRenderer = GeneralUtility::makeInstance(PageRenderer::class);
-        $pageRenderer->loadJavaScriptModule(
-            '@oliverkroener/ok-ai-writer/backend/form-dirty-check.js'
-        );
-        $pageRenderer->addInlineLanguageLabelArray([
-            'label.confirm.close_without_save.title' => $languageService->sL(
-                'LLL:EXT:backend/Resources/Private/Language/locallang_alt_doc.xlf:label.confirm.close_without_save.title'
-            ),
-            'label.confirm.close_without_save.content' => $languageService->sL(
-                'LLL:EXT:backend/Resources/Private/Language/locallang_alt_doc.xlf:label.confirm.close_without_save.content'
-            ),
-            'buttons.confirm.close_without_save.yes' => $languageService->sL(
-                'LLL:EXT:backend/Resources/Private/Language/locallang_alt_doc.xlf:buttons.confirm.close_without_save.yes'
-            ),
-            'buttons.confirm.close_without_save.no' => $languageService->sL(
-                'LLL:EXT:backend/Resources/Private/Language/locallang_alt_doc.xlf:buttons.confirm.close_without_save.no'
-            ),
-            'buttons.confirm.save_and_close' => $languageService->sL(
-                'LLL:EXT:backend/Resources/Private/Language/locallang_alt_doc.xlf:buttons.confirm.save_and_close'
-            ),
-        ]);
     }
 
     private function addFlashMessage(string $titleKey, string $bodyKey, ContextualFeedbackSeverity $severity): void

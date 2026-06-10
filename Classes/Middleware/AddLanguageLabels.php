@@ -29,19 +29,10 @@ class AddLanguageLabels implements MiddlewareInterface
         );
 
         $siteRootPageId = $this->resolveSiteRootPageId($request);
-        $config = $this->configurationService->getConfiguration($siteRootPageId);
-
-        $apiUrl = $config['apiUrl'];
-        $apiKey = $config['apiKey'];
 
         $this->pageRenderer->addInlineSettingArray('ok_ai_writer', [
-            'devMode' => $config['devMode'],
-            'mode' => $config['mode'],
-            'model' => $config['model'],
-            'hasCredentials' => $apiUrl !== '' && $apiKey !== '',
-            'apiUrlBlinded' => self::blindValue($apiUrl),
-            'apiKeyBlinded' => self::blindValue($apiKey),
             'siteRootPageId' => $siteRootPageId,
+            'endpointAlias' => $this->configurationService->getSelectedAlias($siteRootPageId),
         ]);
 
         return $handler->handle($request);
@@ -105,17 +96,5 @@ class AddLanguageLabels implements MiddlewareInterface
             ->fetchOne();
 
         return $pid !== false ? (int)$pid : 0;
-    }
-
-    private static function blindValue(string $value): string
-    {
-        if ($value === '') {
-            return '';
-        }
-        $length = strlen($value);
-        if ($length <= 8) {
-            return str_repeat('*', $length);
-        }
-        return substr($value, 0, 4) . str_repeat('*', min($length - 8, 16)) . substr($value, -4);
     }
 }

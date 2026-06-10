@@ -5,45 +5,24 @@ declare(strict_types=1);
 namespace OliverKroener\OkAiWriter\Service;
 
 use OliverKroener\OkAiWriter\Domain\Repository\AiWriterConfigurationRepository;
-use TYPO3\CMS\Core\Configuration\ExtensionConfiguration;
 
+/**
+ * Resolves which ok_ai_base endpoint the AI Writer should use for a site.
+ * The actual model credentials are owned by ok_ai_base; this only carries
+ * the per-site endpoint *selection* (empty = use the site's default endpoint).
+ */
 class ConfigurationService
 {
     public function __construct(
         private readonly AiWriterConfigurationRepository $configurationRepository,
-        private readonly ExtensionConfiguration $extensionConfiguration,
     ) {}
 
-    /**
-     * Resolve AI Writer configuration with per-site DB config and global fallback.
-     *
-     * @return array{devMode: bool, mode: string, apiUrl: string, apiKey: string, model: string}
-     */
-    public function getConfiguration(int $siteRootPageId = 0): array
+    public function getSelectedAlias(int $siteRootPageId = 0): string
     {
-        if ($siteRootPageId > 0) {
-            $dbConfig = $this->configurationRepository->findBySiteRootPageId($siteRootPageId);
-            if ($dbConfig !== null && trim($dbConfig['apiUrl'] ?? '') !== '') {
-                return $dbConfig;
-            }
+        if ($siteRootPageId <= 0) {
+            return '';
         }
 
-        return $this->getGlobalConfiguration();
-    }
-
-    /**
-     * @return array{devMode: bool, mode: string, apiUrl: string, apiKey: string, model: string}
-     */
-    private function getGlobalConfiguration(): array
-    {
-        $extConf = $this->extensionConfiguration->get('ok_ai_writer');
-
-        return [
-            'devMode' => (bool)($extConf['devMode'] ?? false),
-            'mode' => $extConf['mode'] ?? 'azure',
-            'apiUrl' => trim((string)($extConf['apiUrl'] ?? '')),
-            'apiKey' => trim((string)($extConf['apiKey'] ?? '')),
-            'model' => trim((string)($extConf['model'] ?? 'gpt-4o')),
-        ];
+        return $this->configurationRepository->findEndpointAlias($siteRootPageId);
     }
 }
