@@ -58,6 +58,22 @@
                 <source>Developer Mode — credentials can be overridden</source>
                 <target>Entwicklermodus — Zugangsdaten können überschrieben werden</target>
             </trans-unit>
+            <trans-unit id="aitext.options.model" resname="aitext.options.model">
+                <source>Model</source>
+                <target>Modell</target>
+            </trans-unit>
+            <trans-unit id="aitext.options.prompt" resname="aitext.options.prompt">
+                <source>Prompt</source>
+                <target>Prompt</target>
+            </trans-unit>
+            <trans-unit id="aitext.options.default" resname="aitext.options.default">
+                <source>Default</source>
+                <target>Standard</target>
+            </trans-unit>
+            <trans-unit id="aitext.options.other" resname="aitext.options.other">
+                <source>Other</source>
+                <target>Sonstige</target>
+            </trans-unit>
             <trans-unit id="aitext.empty.title" resname="aitext.empty.title">
                 <source>What would you like to write?</source>
                 <target>Was möchten Sie schreiben?</target>

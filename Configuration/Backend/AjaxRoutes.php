@@ -11,4 +11,10 @@ return [
         'target' => \OliverKroener\OkAiWriter\Controller\AiTextController::class . '::translateAction',
         'access' => 'public',
     ],
+    // Model + prompt lists for the AI Text dialog. Not public: only a logged-in
+    // backend user may see which endpoints and prompts exist.
+    'ok_ai_writer_options' => [
+        'path' => '/ok-ai-writer/options',
+        'target' => \OliverKroener\OkAiWriter\Controller\AiTextController::class . '::optionsAction',
+    ],
 ];

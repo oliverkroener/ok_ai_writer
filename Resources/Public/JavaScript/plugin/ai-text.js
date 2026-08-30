@@ -12,6 +12,77 @@ function getConfig() {
   return window.TYPO3?.settings?.ok_ai_writer ?? {};
 }
 
+// Model (chat endpoint) and prompt lists, fetched once per backend page load.
+// Keyed by site so switching pages in the tree picks up that site's endpoints.
+const optionsCache = new Map();
+
+function loadOptions(siteRootPageId) {
+  const key = String(siteRootPageId ?? 0);
+  if (!optionsCache.has(key)) {
+    const url = window.TYPO3?.settings?.ajaxUrls?.ok_ai_writer_options;
+    const request = !url
+      ? Promise.resolve({ endpoints: [], prompts: [] })
+      : fetch(url + (url.includes('?') ? '&' : '?') + 'siteRootPageId=' + encodeURIComponent(key), {
+        headers: { Accept: 'application/json' },
+      })
+        .then((response) => (response.ok ? response.json() : { endpoints: [], prompts: [] }))
+        .then((data) => ({
+          endpoints: Array.isArray(data.endpoints) ? data.endpoints : [],
+          prompts: Array.isArray(data.prompts) ? data.prompts : [],
+        }))
+        .catch(() => ({ endpoints: [], prompts: [] }));
+    optionsCache.set(key, request);
+  }
+
+  return optionsCache.get(key);
+}
+
+function endpointLabel(endpoint) {
+  let label = endpoint.title || endpoint.alias;
+  if (endpoint.model) {
+    label += ' \u2014 ' + endpoint.model;
+  }
+  if (endpoint.isDefault) {
+    label += ' (' + lang('aitext.options.default', 'Default') + ')';
+  }
+
+  return label;
+}
+
+/**
+ * Fill a select with options, grouping them by `groupBy` when more than one
+ * group exists. The first entry is the default and stays preselected.
+ */
+function fillSelect(select, items, { value, label, groupBy }) {
+  select.textContent = '';
+  const groups = new Map();
+  items.forEach((item) => {
+    const group = (groupBy ? groupBy(item) : '') || '';
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push(item);
+  });
+  const grouped = groups.size > 1;
+
+  groups.forEach((groupItems, group) => {
+    const target = grouped
+      ? select.appendChild(document.createElement('optgroup'))
+      : select;
+    if (grouped) {
+      target.label = group || lang('aitext.options.other', 'Other');
+    }
+    groupItems.forEach((item) => {
+      const option = document.createElement('option');
+      option.value = value(item);
+      option.textContent = label(item);
+      target.appendChild(option);
+    });
+  });
+
+  if (select.options.length > 0) {
+    select.selectedIndex = 0;
+  }
+}
+
 function isDarkMode() {
   const scheme = document.documentElement.getAttribute('data-color-scheme');
   if (scheme === 'dark') return true;
@@ -87,6 +158,8 @@ function createOverlay(editor) {
   const overlay = document.createElement('div');
   overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:90000;display:flex;align-items:center;justify-content:center;';
 
+  const idPrefix = 'ok-ai-text-' + Math.random().toString(36).slice(2, 10);
+
   const dialog = document.createElement('div');
   dialog.style.cssText = `background:${t.bg};border-radius:12px;width:680px;max-width:90vw;height:70vh;max-height:85vh;box-shadow:0 25px 60px ${t.shadow};font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:${t.text};display:flex;flex-direction:column;overflow:hidden;`;
   dialog.setAttribute('role', 'dialog');
@@ -107,6 +180,9 @@ function createOverlay(editor) {
       [data-action="generate"]:focus-visible{outline:2px solid #fff;outline-offset:-4px;}
       [data-settings-panel] input:focus,[data-settings-panel] select:focus{border-color:#7c3aed !important;box-shadow:0 0 0 2px rgba(124,58,237,.25);}
       [data-field="prompt"]:focus{outline:none;}
+      [data-controls] select{width:100%;min-height:36px;padding:7px 10px;border:1.5px solid ${t.inputBorder};border-radius:8px;background:${t.inputBg};color:${t.text};font-size:13px;font-family:inherit;cursor:pointer;}
+      [data-controls] select:focus{outline:none;border-color:#7c3aed;box-shadow:0 0 0 2px rgba(124,58,237,.25);}
+      [data-controls] select:disabled{opacity:.6;cursor:default;}
     </style>
 
     <!-- Header -->
@@ -148,6 +224,16 @@ function createOverlay(editor) {
 
     <!-- Input area (fixed at bottom) -->
     <div style="padding:12px 20px 16px;border-top:1px solid ${t.border};flex-shrink:0;">
+      <div data-controls style="display:none;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
+        <div style="flex:1 1 200px;min-width:180px;">
+          <label for="${idPrefix}-endpoint" style="display:block;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.03em;color:${t.label};margin-bottom:4px;">${lang('aitext.options.model', 'Model')}</label>
+          <select data-field="endpoint" id="${idPrefix}-endpoint"></select>
+        </div>
+        <div style="flex:1 1 200px;min-width:180px;">
+          <label for="${idPrefix}-promptTemplate" style="display:block;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.03em;color:${t.label};margin-bottom:4px;">${lang('aitext.options.prompt', 'Prompt')}</label>
+          <select data-field="promptTemplate" id="${idPrefix}-promptTemplate"></select>
+        </div>
+      </div>
       <div data-input-container style="display:flex;align-items:flex-end;gap:8px;border:1.5px solid ${t.inputBorder};border-radius:12px;padding:8px 8px 8px 16px;background:${t.inputBg};transition:border-color .15s;">
         <textarea data-field="prompt" rows="1" aria-label="${lang('aitext.prompt.label', 'AI text prompt')}" placeholder="${lang('aitext.prompt.placeholder', 'Describe the text you want to generate...')}" style="flex:1;border:none;background:transparent;resize:none;font-size:14px;line-height:1.5;font-family:inherit;outline:none;max-height:120px;padding:4px 0;overflow-y:auto;color:${t.text};"></textarea>
         <button data-action="generate" aria-label="${lang('aitext.send', 'Send (Enter)')}" title="${lang('aitext.send', 'Send (Enter)')}" style="flex-shrink:0;width:36px;height:36px;border:none;border-radius:8px;background:#7c3aed;color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:opacity .15s,background .15s,box-shadow .15s;">
@@ -180,6 +266,42 @@ function createOverlay(editor) {
   const tokensInEl = dialog.querySelector('[data-tokens-in]');
   const tokensOutEl = dialog.querySelector('[data-tokens-out]');
   const maximizeBtn = dialog.querySelector('[data-action="maximize"]');
+  const controls = dialog.querySelector('[data-controls]');
+  const endpointSelect = dialog.querySelector('[data-field="endpoint"]');
+  const promptSelect = dialog.querySelector('[data-field="promptTemplate"]');
+
+  // --- Model + prompt pickers ---
+  // Populated asynchronously; the row stays hidden until there is something to
+  // pick, so a site without a prompt library or with a single endpoint keeps
+  // the dialog as uncluttered as it was before.
+  loadOptions(config.siteRootPageId ?? 0).then(({ endpoints, prompts }) => {
+    if (!overlay.isConnected) return;
+
+    if (endpoints.length > 1) {
+      fillSelect(endpointSelect, endpoints, {
+        value: (e) => e.alias,
+        label: endpointLabel,
+      });
+      endpointSelect.parentElement.style.display = '';
+    } else {
+      endpointSelect.parentElement.style.display = 'none';
+    }
+
+    if (prompts.length > 1) {
+      fillSelect(promptSelect, prompts, {
+        value: (p) => p.identifier,
+        label: (p) => p.title + (p.isDefault ? ' (' + lang('aitext.options.default', 'Default') + ')' : ''),
+        groupBy: (p) => p.category,
+      });
+      promptSelect.parentElement.style.display = '';
+    } else {
+      promptSelect.parentElement.style.display = 'none';
+    }
+
+    if (endpoints.length > 1 || prompts.length > 1) {
+      controls.style.display = 'flex';
+    }
+  });
 
   // --- Close ---
   function close() {
@@ -249,9 +371,14 @@ function createOverlay(editor) {
     if (siteRootPageId > 0) {
       requestBody.siteRootPageId = siteRootPageId;
     }
-    const endpointAlias = config.endpointAlias ?? '';
+    // The picked model wins over the alias the site is configured with; the
+    // server re-checks that the alias is one this site may use.
+    const endpointAlias = endpointSelect.value || config.endpointAlias || '';
     if (endpointAlias) {
       requestBody.endpointAlias = endpointAlias;
+    }
+    if (promptSelect.value) {
+      requestBody.promptIdentifier = promptSelect.value;
     }
 
     // Add user message to conversation
@@ -266,6 +393,8 @@ function createOverlay(editor) {
     isGenerating = true;
     generateBtn.disabled = true;
     generateBtn.style.opacity = '.5';
+    endpointSelect.disabled = true;
+    promptSelect.disabled = true;
     emptyState.style.display = 'none';
     loadingEl.style.display = 'block';
     statusDiv.innerHTML = '';
@@ -317,6 +446,8 @@ function createOverlay(editor) {
       isGenerating = false;
       generateBtn.disabled = false;
       generateBtn.style.opacity = '1';
+      endpointSelect.disabled = false;
+      promptSelect.disabled = false;
       loadingEl.style.display = 'none';
       outputArea.scrollTop = outputArea.scrollHeight;
     }

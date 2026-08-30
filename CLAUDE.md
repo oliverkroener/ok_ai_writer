@@ -26,18 +26,22 @@ No build step for JavaScript — CKEditor plugins use native ES modules loaded v
 
 ```
 CKEditor Plugin (ai-text.js)
+  │  GET  /typo3/ajax/ok-ai-writer/options?siteRootPageId=…   (on dialog open)
+  │       → { endpoints: [...], prompts: [...] } for the two dropdowns
   │  POST /typo3/ajax/ok-ai-writer/generate
-  │  Body: { messages: [{role, content}, ...] }
+  │  Body: { messages: [{role, content}, ...], siteRootPageId,
+  │          endpointAlias, promptIdentifier }
   ▼
 AiTextController (AJAX route)
-  │  Reads ext config (mode, apiUrl, apiKey, model)
-  │  Prepends SEO system prompt
-  │  In devMode: client values can override server config
-  ├── mode=azure  → api-key header, no model in body
-  └── mode=openai → Bearer token, model in body
+  │  Resolves the endpoint via ok_ai_base's EndpointResolver
+  │  (picked alias, re-checked against the site's endpoints → else site default)
+  │  Prepends the picked prompt library entry (→ else ai_writer.seo_html)
   ▼
-AI Provider API → JSON response → CKEditor
+ok_ai_base AiClient → AI provider API → JSON response → CKEditor
 ```
+
+Credentials and provider branching (Azure vs OpenAI) live entirely in
+`ok_ai_base`; this extension only carries the *selection*.
 
 ### Key Components
 
@@ -45,12 +49,13 @@ AI Provider API → JSON response → CKEditor
 |-----------|------|------|
 | **AiTextController** | `Classes/Controller/AiTextController.php` | AJAX proxy to AI APIs. Validates messages, prepends system prompt, routes to Azure or OpenAI. 60s timeout, temp 0.7, max 2000 tokens. |
 | **AddLanguageLabels** | `Classes/Middleware/AddLanguageLabels.php` | Backend middleware. Injects XLIFF labels into `window.TYPO3.lang` and blinded config into `window.TYPO3.settings.ok_ai_writer`. |
-| **ai-text.js** | `Resources/Public/JavaScript/plugin/ai-text.js` | CKEditor 5 plugin. Chat-style dialog with conversation history, token tracking, settings panel (read-only in prod, editable in devMode). |
+| **ConfigurationService** | `Classes/Service/ConfigurationService.php` | Per-site endpoint *selection* plus the two option lists the dialog offers (`getEndpointOptions()` / `getPromptOptions()`, default first) and the server-side re-checks (`isAllowedEndpointAlias()` / `isKnownPromptIdentifier()`). |
+| **ai-text.js** | `Resources/Public/JavaScript/plugin/ai-text.js` | CKEditor 5 plugin. Chat-style dialog with conversation history, token tracking and the **Model** / **Prompt** dropdowns (fetched once per site and cached; hidden while there is only one option). |
 | **lorem-ipsum.js** | `Resources/Public/JavaScript/plugin/lorem-ipsum.js` | CKEditor 5 plugin. Inserts 3 hardcoded Lorem Ipsum paragraphs. |
 
 ### TYPO3 Registration Points
 
-- **AJAX route**: `Configuration/Backend/AjaxRoutes.php` → `/ok-ai-writer/generate`
+- **AJAX routes**: `Configuration/Backend/AjaxRoutes.php` → `/ok-ai-writer/generate`, `/ok-ai-writer/translate` (both `access: public`) and `/ok-ai-writer/options` (backend user required — it lists endpoints and prompts)
 - **Middleware**: `Configuration/RequestMiddlewares.php` → backend stack
 - **JS imports**: `Configuration/JavaScriptModules.php` → `@oliverkroener/ok-ai-writer/`
 - **RTE preset**: `Configuration/RTE/AiWriter.yaml` (imported by consumer preset)

@@ -37,6 +37,25 @@ Generating content
     for a municipal website, targeting city council members"*.
 
 
+Choosing model and prompt
+-------------------------
+
+Above the input field the dialog offers two dropdowns, shown as soon as there
+is more than one option to pick from:
+
+*   **Model** — the chat endpoint (configured in :guilabel:`AI Base`) the
+    request is sent to. The endpoint selected for the site in the AI Writer
+    module comes first and is preselected; if none is selected, the site's
+    default endpoint leads the list.
+*   **Prompt** — the system prompt from the shared prompt library that steers
+    the generation. Entries are grouped by category with the AI Writer prompts
+    first; *AI Writer: SEO HTML content* is the default and is preselected.
+
+Both apply to the next turn, so the model or the prompt can be switched in the
+middle of a conversation. Sites with a single endpoint and no additional
+prompts see no dropdowns at all.
+
+
 Refining content
 ----------------
 

@@ -9,6 +9,7 @@ use OliverKroener\OkAiBase\Prompt\PromptDefaults;
 use OliverKroener\OkAiBase\Service\AiClient;
 use OliverKroener\OkAiBase\Service\EndpointResolver;
 use OliverKroener\OkAiBase\Service\PromptService;
+use OliverKroener\OkAiWriter\Service\ConfigurationService;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use TYPO3\CMS\Core\Http\JsonResponse;
@@ -19,7 +20,24 @@ class AiTextController
         private readonly EndpointResolver $endpointResolver,
         private readonly AiClient $aiClient,
         private readonly PromptService $promptService,
+        private readonly ConfigurationService $configurationService,
     ) {}
+
+    /**
+     * Option lists for the CKEditor dialog: the chat endpoints ("model") the
+     * site may use and the shared prompt library entries, each with the default
+     * first. Fetched when the dialog opens, so a newly added endpoint or prompt
+     * shows up without a backend reload.
+     */
+    public function optionsAction(ServerRequestInterface $request): ResponseInterface
+    {
+        $siteRootPageId = (int)($request->getQueryParams()['siteRootPageId'] ?? 0);
+
+        return new JsonResponse([
+            'endpoints' => $this->configurationService->getEndpointOptions($siteRootPageId),
+            'prompts' => $this->configurationService->getPromptOptions(),
+        ]);
+    }
 
     public function generateAction(ServerRequestInterface $request): ResponseInterface
     {
@@ -35,11 +53,7 @@ class AiTextController
 
             $systemMessage = [
                 'role' => 'system',
-                'content' => $this->promptService->render(
-                    PromptDefaults::AI_WRITER_SEO_HTML,
-                    [],
-                    PromptDefaults::get(PromptDefaults::AI_WRITER_SEO_HTML)
-                ),
+                'content' => $this->resolveSystemPrompt($body),
             ];
 
             if (is_array($clientMessages) && count($clientMessages) > 0) {
@@ -110,13 +124,47 @@ class AiTextController
     }
 
     /**
+     * The system prompt for a generation: the prompt library entry the editor
+     * picked in the dialog, or the AI Writer default. An unknown identifier
+     * (stale dialog, tampered request) falls back to the default instead of
+     * silently running with no system prompt.
+     *
+     * @param array<string, mixed> $body
+     */
+    private function resolveSystemPrompt(array $body): string
+    {
+        $identifier = trim((string)($body['promptIdentifier'] ?? ''));
+        if ($identifier !== '' && $this->configurationService->isKnownPromptIdentifier($identifier)) {
+            $rendered = trim($this->promptService->render($identifier, []));
+            if ($rendered !== '') {
+                return $rendered;
+            }
+        }
+
+        return $this->promptService->render(
+            PromptDefaults::AI_WRITER_SEO_HTML,
+            [],
+            PromptDefaults::get(PromptDefaults::AI_WRITER_SEO_HTML)
+        );
+    }
+
+    /**
      * Resolve the AI endpoint purely via ok_ai_base: the selected alias wins,
      * otherwise the site's default endpoint. Model credentials live in ok_ai_base.
+     *
+     * @param array<string, mixed> $body
      */
     private function resolveEndpoint(array $body): ResolvedEndpoint|JsonResponse
     {
         $siteRootPageId = (int)($body['siteRootPageId'] ?? 0);
         $alias = trim((string)($body['endpointAlias'] ?? ''));
+
+        // The dialog lets the editor pick a model, so the alias is re-checked
+        // against the endpoints this site may use; anything else falls back to
+        // the site default rather than reaching an unrelated endpoint.
+        if ($alias !== '' && !$this->configurationService->isAllowedEndpointAlias($alias, $siteRootPageId)) {
+            $alias = '';
+        }
 
         $resolved = $this->endpointResolver->resolve($alias !== '' ? $alias : null, $siteRootPageId);
         if ($resolved !== null && $resolved->isConfigured()) {
@@ -126,6 +174,9 @@ class AiTextController
         return new JsonResponse(['error' => 'No AI endpoint is configured. Please set up an ok_ai_base endpoint.'], 400);
     }
 
+    /**
+     * @param list<array{role: string, content: string}> $apiMessages
+     */
     private function callApi(ResolvedEndpoint $endpoint, array $apiMessages, int $maxTokens = 2000): JsonResponse
     {
         try {
