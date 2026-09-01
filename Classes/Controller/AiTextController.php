@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace OliverKroener\OkAiWriter\Controller;
 
+use OliverKroener\OkAiBase\Domain\Dto\AiCallContext;
 use OliverKroener\OkAiBase\Domain\Dto\ResolvedEndpoint;
+use OliverKroener\OkAiBase\Log\AiFeature;
 use OliverKroener\OkAiBase\Prompt\PromptDefaults;
 use OliverKroener\OkAiBase\Service\AiClient;
 use OliverKroener\OkAiBase\Service\EndpointResolver;
@@ -51,9 +53,10 @@ class AiTextController
                 return $endpoint;
             }
 
+            [$systemPrompt, $promptIdentifier] = $this->resolveSystemPrompt($body);
             $systemMessage = [
                 'role' => 'system',
-                'content' => $this->resolveSystemPrompt($body),
+                'content' => $systemPrompt,
             ];
 
             if (is_array($clientMessages) && count($clientMessages) > 0) {
@@ -80,7 +83,11 @@ class AiTextController
                 return new JsonResponse(['error' => 'Missing messages or prompt.'], 400);
             }
 
-            return $this->callApi($endpoint, $apiMessages);
+            return $this->callApi($endpoint, $apiMessages, 2000, AiCallContext::for(
+                AiFeature::AI_WRITER_GENERATE,
+                $promptIdentifier,
+                (int)($body['siteRootPageId'] ?? 0)
+            ));
         } catch (\Throwable $e) {
             return new JsonResponse(['error' => $e->getMessage()], 500);
         }
@@ -117,7 +124,11 @@ class AiTextController
                 ],
             ];
 
-            return $this->callApi($endpoint, $apiMessages, 4000);
+            return $this->callApi($endpoint, $apiMessages, 4000, AiCallContext::for(
+                AiFeature::AI_WRITER_TRANSLATE,
+                PromptDefaults::AI_WRITER_HTML_TRANSLATOR,
+                (int)($body['siteRootPageId'] ?? 0)
+            ));
         } catch (\Throwable $e) {
             return new JsonResponse(['error' => $e->getMessage()], 500);
         }
@@ -129,23 +140,30 @@ class AiTextController
      * (stale dialog, tampered request) falls back to the default instead of
      * silently running with no system prompt.
      *
+     * Returns the rendered text *and* the identifier it came from, so the call
+     * log records which prompt was actually used.
+     *
      * @param array<string, mixed> $body
+     * @return array{0: string, 1: string} [system prompt, prompt identifier]
      */
-    private function resolveSystemPrompt(array $body): string
+    private function resolveSystemPrompt(array $body): array
     {
         $identifier = trim((string)($body['promptIdentifier'] ?? ''));
         if ($identifier !== '' && $this->configurationService->isKnownPromptIdentifier($identifier)) {
             $rendered = trim($this->promptService->render($identifier, []));
             if ($rendered !== '') {
-                return $rendered;
+                return [$rendered, $identifier];
             }
         }
 
-        return $this->promptService->render(
+        return [
+            $this->promptService->render(
+                PromptDefaults::AI_WRITER_SEO_HTML,
+                [],
+                PromptDefaults::get(PromptDefaults::AI_WRITER_SEO_HTML)
+            ),
             PromptDefaults::AI_WRITER_SEO_HTML,
-            [],
-            PromptDefaults::get(PromptDefaults::AI_WRITER_SEO_HTML)
-        );
+        ];
     }
 
     /**
@@ -177,14 +195,18 @@ class AiTextController
     /**
      * @param list<array{role: string, content: string}> $apiMessages
      */
-    private function callApi(ResolvedEndpoint $endpoint, array $apiMessages, int $maxTokens = 2000): JsonResponse
-    {
+    private function callApi(
+        ResolvedEndpoint $endpoint,
+        array $apiMessages,
+        int $maxTokens = 2000,
+        ?AiCallContext $context = null,
+    ): JsonResponse {
         try {
             $result = $this->aiClient->chat($endpoint, $apiMessages, [
                 'temperature' => 0.3,
                 'maxTokens' => $maxTokens,
                 'stripCodeFences' => true,
-            ]);
+            ], $context);
         } catch (\RuntimeException $e) {
             return new JsonResponse(['error' => $e->getMessage()], 502);
         }
